@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp API 控制台</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        :root {
+            --primary-color: #128C7E;
+            --secondary-color: #075E54;
+            --light-color: #f8f9fa;
+            --dark-color: #343a40;
+        }
+
+        body {
+            background-color: #f5f5f5;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .navbar {
+            background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .card {
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.08);
+            border: none;
+            margin-bottom: 20px;
+        }
+
+        .btn-primary {
+            background-color: var(--primary-color);
+            border-color: var(--primary-color);
+        }
+
+        .btn-primary:hover {
+            background-color: var(--secondary-color);
+            border-color: var(--secondary-color);
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+
+        .status-connected {
+            background-color: #28a745;
+        }
+
+        .status-disconnected {
+            background-color: #dc3545;
+        }
+
+        .qr-container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .log-entry {
+            padding: 8px;
+            border-bottom: 1px solid #eee;
+            font-family: monospace;
+            font-size: 0.85em;
+        }
+
+        .log-entry:last-child {
+            border-bottom: none;
+        }
+
+        .log-time {
+            color: #6c757d;
+            margin-right: 10px;
+        }
+
+        .tab-content {
+            padding: 20px 0;
+        }
+
+        .nav-tabs .nav-link.active {
+            color: var(--primary-color);
+            border-bottom: 3px solid var(--primary-color);
+        }
+
+        .nav-tabs .nav-link {
+            color: #6c757d;
+        }
+
+        .message-form textarea {
+            min-height: 120px;
+        }
+
+        .cron-table th {
+            background-color: #e9ecef;
+        }
+
+        .footer {
+            margin-top: 30px;
+            padding: 20px 0;
+            color: #6c757d;
+            border-top: 1px solid #dee2e6;
+        }
+    </style>
+</head>
+<body>
+    <!-- 导航栏 -->
+    <nav class="navbar navbar-expand-lg navbar-dark">
+        <div class="container">
+            <a class="navbar-brand" href="#">
+                <i class="fab fa-whatsapp"></i> WhatsApp API 控制台
+            </a>
+
+            <div class="navbar-nav ms-auto">
+                <div class="navbar-text me-3">
+                    <span class="status-indicator status-connected" id="connection-status"></span>
+                    <span id="connection-text">连接中...</span>
+                </div>
+                <button class="btn btn-outline-light btn-sm" id="logout-btn">
+                    <i class="fas fa-sign-out-alt"></i> 登出
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mt-4">
+        <!-- 标签页 -->
+        <ul class="nav nav-tabs" id="myTab" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="dashboard-tab" data-bs-toggle="tab" data-bs-target="#dashboard" type="button" role="tab">
+                    <i class="fas fa-tachometer-alt"></i> 仪表盘
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="sender-tab" data-bs-toggle="tab" data-bs-target="#sender" type="button" role="tab">
+                    <i class="fas fa-paper-plane"></i> 发送器
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="scheduler-tab" data-bs-toggle="tab" data-bs-target="#scheduler" type="button" role="tab">
+                    <i class="fas fa-clock"></i> 定时任务
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="settings-tab" data-bs-toggle="tab" data-bs-target="#settings" type="button" role="tab">
+                    <i class="fas fa-cog"></i> 设置
+                </button>
+            </li>
+        </ul>
+
+        <!-- 标签页内容 -->
+        <div class="tab-content" id="myTabContent">
+            <!-- 仪表盘标签页 -->
+            <div class="tab-pane fade show active" id="dashboard" role="tabpanel">
+                <div class="row mt-4">
+                    <div class="col-md-8">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-qrcode"></i> 二维码登录</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="qr-container">
+                                    <div id="qr-placeholder">
+                                        <p><i class="fas fa-spinner fa-spin"></i> 正在获取二维码...</p>
+                                    </div>
+                                    <img id="qr-image" src="" alt="二维码" style="display: none; max-width: 200px;">
+                                </div>
+                                <p class="mt-3 text-center text-muted">
+                                    请使用 WhatsApp 扫描此二维码登录
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <div class="card">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <h5><i class="fas fa-users"></i> 我的群组</h5>
+                                <button class="btn btn-sm btn-outline-primary" onclick="loadGroups()">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
+                            </div>
+                            <div class="card-body p-0">
+                                <div id="groups-list" class="p-2" style="height: 150px; overflow-y: auto; background-color: #f8f9fa;">
+                                    <p class="text-center text-muted mt-4">登录后获取群组</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-info-circle"></i> 系统状态</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <strong>连接状态:</strong>
+                                    <span id="status-connected" class="badge bg-secondary">加载中...</span>
+                                </div>
+                                <div class="mb-3">
+                                    <strong>电池电量:</strong>
+                                    <span id="status-battery" class="badge bg-secondary">加载中...</span>
+                                </div>
+                                <div class="mb-3">
+                                    <strong>待处理消息:</strong>
+                                    <span id="status-queue" class="badge bg-secondary">加载中...</span>
+                                </div>
+                                <div class="mb-3">
+                                    <strong>系统时间:</strong>
+                                    <span id="system-time" class="badge bg-secondary">加载中...</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-terminal"></i> 系统日志</h5>
+                            </div>
+                            <div class="card-body p-0">
+                                <div id="log-container" class="p-3" style="height: 200px; overflow-y: auto; background-color: #f8f9fa;">
+                                    <div class="log-entry"><span class="log-time">[00:00:00]</span> 系统启动完成</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 发送器标签页 -->
+            <div class="tab-pane fade" id="sender" role="tabpanel">
+                <div class="row mt-4">
+                    <div class="col-md-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-paper-plane"></i> 发送消息</h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="message-form">
+                                    <div class="mb-3">
+                                        <label for="recipient-number" class="form-label">接收人号码</label>
+                                        <input type="text" class="form-control" id="recipient-number" placeholder="例如: 8613800000000@c.us" required>
+                                        <div class="form-text">支持多个号码，用逗号分隔</div>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label for="message-content" class="form-label">消息内容</label>
+                                        <textarea class="form-control message-form" id="message-content" rows="3" placeholder="输入要发送的消息内容..." required></textarea>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label for="media-url" class="form-label">媒体文件 URL (可选)</label>
+                                        <input type="url" class="form-control" id="media-url" placeholder="例如: https://example.com/image.jpg">
+                                        <div class="form-text">支持图片、视频等媒体文件</div>
+                                    </div>
+
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-paper-plane"></i> 添加到发送队列
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row mt-4">
+                    <div class="col-md-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-list"></i> 发送历史</h5>
+                            </div>
+                            <div class="card-body">
+                                <div id="send-history">
+                                    <p class="text-center text-muted">暂无发送历史</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 定时任务标签页 -->
+            <div class="tab-pane fade" id="scheduler" role="tabpanel">
+                <div class="row mt-4">
+                    <div class="col-md-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-clock"></i> 添加定时任务</h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="cron-form">
+                                    <div class="row">
+                                        <div class="col-md-6">
+                                            <div class="mb-3">
+                                                <label for="cron-expression" class="form-label">Cron 表达式</label>
+                                                <input type="text" class="form-control" id="cron-expression" placeholder="例如: 0 8 * * *" required>
+                                                <div class="form-text">参考格式: 分 时 日 月 周</div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <div class="mb-3">
+                                                <label for="cron-target" class="form-label">目标号码</label>
+                                                <input type="text" class="form-control" id="cron-target" placeholder="例如: 8613800000000@c.us" required>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label for="cron-message" class="form-label">消息内容</label>
+                                        <textarea class="form-control" id="cron-message" rows="2" placeholder="定时发送的消息内容..." required></textarea>
+                                    </div>
+
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-plus"></i> 添加定时任务
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row mt-4">
+                    <div class="col-md-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-tasks"></i> 定时任务列表</h5>
+                            </div>
+                            <div class="card-body">
+                                <div id="cron-list">
+                                    <p class="text-center text-muted">暂无定时任务</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 设置标签页 -->
+            <div class="tab-pane fade" id="settings" role="tabpanel">
+                <div class="row mt-4">
+                    <div class="col-md-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5><i class="fas fa-cogs"></i> 系统配置</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label for="webhook-url" class="form-label">Webhook 回调地址</label>
+                                    <input type="url" class="form-control" id="webhook-url" placeholder="例如: https://yourdomain.com/webhook">
+                                    <div class="form-text">收到消息状态变更时回调此地址</div>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="api-key" class="form-label">API 密钥</label>
+                                    <input type="password" class="form-control" id="api-key" placeholder="在此输入您的 API 密钥">
+                                    <div class="form-text">默认密钥为 test-api-key-12345</div>
+                                </div>
+
+                                <button class="btn btn-success" id="save-settings">
+                                    <i class="fas fa-save"></i> 保存配置
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 页脚 -->
+    <footer class="footer">
+        <div class="container text-center">
+            <p class="mb-0">WhatsApp API 控制台 &copy; 2026</p>
+        </div>
+    </footer>
+
+    <!-- Bootstrap 5 JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- Socket.IO 客户端 -->
+    <script src="https://cdn.socket.io/4.0.0/socket.io.min.js"></script>
+
+    <script>
+        // 连接到 Socket.IO 服务器
+        const socket = io();
+
+        // 页面加载完成后执行
+        document.addEventListener('DOMContentLoaded', function() {
+            // 初始化 WebSocket 连接
+            initWebSocket();
+
+            // 获取系统状态
+            refreshSystemStatus();
+
+            // 定时更新系统状态
+            setInterval(refreshSystemStatus, 5000);
+
+            // 初始化表单提交事件
+            initFormEvents();
+
+            // 初始化定时任务列表
+            loadCronTasks();
+
+            // 初始化设置
+            initSettings();
+
+            // 定时加载群组
+            setTimeout(loadGroups, 3000);
+        });
+
+        // 初始化 WebSocket 连接
+        function initWebSocket() {
+            socket.on('connect', function() {
+                console.log('Connected to WebSocket server');
+            });
+
+            socket.on('qr', function(qrData) {
+                console.log('WebSocket received QR data');
+                if (qrData && typeof qrData === 'string') {
+                    const qrPlaceholder = document.getElementById('qr-placeholder');
+                    const qrImage = document.getElementById('qr-image');
+
+                    qrPlaceholder.style.display = 'none';
+                    qrImage.src = qrData;
+                    qrImage.style.display = 'block';
+
+                    qrImage.onerror = function() {
+                        console.error('Failed to load QR image');
+                        qrPlaceholder.innerHTML = '<p><i class="fas fa-exclamation-triangle"></i> 二维码加载失败</p>';
+                        qrPlaceholder.style.display = 'block';
+                        qrImage.style.display = 'none';
+                    };
+                } else {
+                    console.log('Invalid QR data received:', qrData);
+                    const qrPlaceholder = document.getElementById('qr-placeholder');
+                    qrPlaceholder.innerHTML = '<p><i class="fas fa-exclamation-triangle"></i> 无法获取二维码</p>';
+                }
+            });
+
+            socket.on('system_status', function(status) {
+                // 更新连接状态显示
+                const statusIndicator = document.getElementById('connection-status');
+                const statusText = document.getElementById('connection-text');
+
+                if (status.connected) {
+                    statusIndicator.className = 'status-indicator status-connected';
+                    statusText.textContent = '已连接';
+                } else {
+                    statusIndicator.className = 'status-indicator status-disconnected';
+                    statusText.textContent = '未连接';
+                }
+            });
+
+            socket.on('log', function(logData) {
+                // 添加日志条目
+                addLogEntry(logData);
+            });
+        }
+
+        // 刷新系统状态
+        function refreshSystemStatus() {
+            fetch('/api/status', {
+                method: 'GET',
+                headers: {
+                    'Authorization': 'Bearer ' + getApiKey(),
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                // 更新系统状态显示
+                document.getElementById('status-connected').textContent = data.connection;
+                document.getElementById('status-battery').textContent = data.battery + '%';
+                document.getElementById('status-queue').textContent = data.queueLength;
+                document.getElementById('system-time').textContent = new Date().toLocaleTimeString();
+
+                // 如果有二维码且当前未连接，也尝试通过 API 更新显示
+                if (data.qrCode && data.connection !== 'CONNECTED') {
+                    const qrPlaceholder = document.getElementById('qr-placeholder');
+                    const qrImage = document.getElementById('qr-image');
+                    if (qrImage.style.display === 'none' || qrImage.src !== data.qrCode) {
+                        qrPlaceholder.style.display = 'none';
+                        qrImage.src = data.qrCode;
+                        qrImage.style.display = 'block';
+                    }
+                }
+            })
+            .catch(error => {
+                console.error('Error refreshing system status:', error);
+            });
+        }
+
+        // 初始化表单事件
+        function initFormEvents() {
+            // 消息发送表单提交
+            document.getElementById('message-form').addEventListener('submit', function(e) {
+                e.preventDefault();
+
+                const recipientNumber = document.getElementById('recipient-number').value;
+                const messageContent = document.getElementById('message-content').value;
+                const mediaUrl = document.getElementById('media-url').value;
+
+                // 发送消息
+                sendMessage(recipientNumber, messageContent, mediaUrl);
+            });
+
+            // 定时任务表单提交
+            document.getElementById('cron-form').addEventListener('submit', function(e) {
+                e.preventDefault();
+
+                const cronExpression = document.getElementById('cron-expression').value;
+                const cronTarget = document.getElementById('cron-target').value;
+                const cronMessage = document.getElementById('cron-message').value;
+
+                // 添加定时任务
+                addCronTask(cronExpression, cronTarget, cronMessage);
+            });
+
+            // 登出按钮
+            document.getElementById('logout-btn').addEventListener('click', function() {
+                logout();
+            });
+
+            // 保存设置
+            document.getElementById('save-settings').addEventListener('click', function() {
+                saveSettings();
+            });
+
+            // 重置 API 密钥
+            document.getElementById('refresh-api-key').addEventListener('click', function() {
+                refreshApiKey();
+            });
+        }
+
+        // 发送消息
+        function sendMessage(number, message, mediaUrl) {
+            fetch('/api/message', {
+                method: 'POST',
+                headers: {
+                    'Authorization': 'Bearer ' + getApiKey(),
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    number: number,
+                    message: message,
+                    mediaUrl: mediaUrl
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    alert('发送失败: ' + data.error);
+                } else {
+                    alert('消息已添加到发送队列，任务ID: ' + data.jobId);
+                    // 清空表单
+                    document.getElementById('message-form').reset();
+                    // 刷新发送历史
+                    refreshSendHistory();
+                }
+            })
+            .catch(error => {
+                console.error('Error sending message:', error);
+                alert('发送失败，请检查控制台错误');
+            });
+        }
+
+        // 添加定时任务
+        function addCronTask(cronExpression, target, message) {
+            fetch('/api/cron', {
+                method: 'POST',
+                headers: {
+                    'Authorization': 'Bearer ' + getApiKey(),
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    cron: cronExpression,
+                    target: target,
+                    message: message
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    alert('添加失败: ' + data.error);
+                } else {
+                    alert('定时任务已添加，ID: ' + data.cronId);
+                    // 刷新任务列表
+                    loadCronTasks();
+                    // 清空表单
+                    document.getElementById('cron-form').reset();
+                }
+            })
+            .catch(error => {
+                console.error('Error adding cron task:', error);
+                alert('添加失败，请检查控制台错误');
+            });
+        }
+
+        // 登出
+        function logout() {
+            if (confirm('确定要登出吗？')) {
+                fetch('/api/logout', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + getApiKey(),
+                        'Content-Type': 'application/json'
+                    }
+                })
+                .then(response => response.json())
+                .then(data => {
+                    alert('已成功登出');
+                })
+                .catch(error => {
+                    console.error('Error logging out:', error);
+                    alert('登出失败');
+                });
+            }
+        }
+
+        // 刷新发送历史
+        function refreshSendHistory() {
+            // 实际项目中这里应该调用 API 获取发送历史
+            // 现在只是占位符
+            document.getElementById('send-history').innerHTML = '<p class="text-center text-muted">发送历史将在这里显示</p>';
+        }
+
+        // 加载群组列表
+        function loadGroups() {
+            fetch('/api/groups', {
+                method: 'GET',
+                headers: {
+                    'Authorization': 'Bearer ' + getApiKey(),
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(response => {
+                if (!response.ok) throw new Error('Not logged in or failed');
+                return response.json();
+            })
+            .then(data => {
+                const groupsList = document.getElementById('groups-list');
+                if (data.length === 0) {
+                    groupsList.innerHTML = '<p class="text-center text-muted mt-4">未找到群组</p>';
+                    return;
+                }
+
+                let html = '<ul class="list-group list-group-flush">';
+                data.forEach(group => {
+                    html += `
+                        <li class="list-group-item d-flex justify-content-between align-items-center p-2" style="font-size: 0.85rem;">
+                            <div class="text-truncate" style="max-width: 150px;">
+                                <strong>${group.name}</strong><br>
+                                <small class="text-muted copy-id" style="cursor: pointer;" onclick="copyToClipboard('${group.id}')">${group.id}</small>
+                            </div>
+                            <span class="badge bg-info rounded-pill">${group.participants}人</span>
+                        </li>
+                    `;
+                });
+                html += '</ul>';
+                groupsList.innerHTML = html;
+            })
+            .catch(error => {
+                console.log('Groups not loaded yet');
+            });
+        }
+
+        // 辅助函数：复制 ID
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                alert('群组 ID 已复制: ' + text);
+            });
+        }
+
+        // 加载定时任务列表
+        function loadCronTasks() {
+            fetch('/api/cron', {
+                method: 'GET',
+                headers: {
+                    'Authorization': 'Bearer ' + getApiKey(),
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                const cronList = document.getElementById('cron-list');
+
+                if (data.length === 0) {
+                    cronList.innerHTML = '<p class="text-center text-muted">暂无定时任务</p>';
+                    return;
+                }
+
+                let html = '<table class="table table-striped cron-table">';
+                html += '<thead><tr><th>Cron 表达式</th><th>目标号码</th><th>消息内容</th><th>操作</th></tr></thead><tbody>';
+
+                data.forEach(task => {
+                    html += `<tr>
+                        <td>${task.cron}</td>
+                        <td>${task.target}</td>
+                        <td>${task.message.substring(0, 30)}${task.message.length > 30 ? '...' : ''}</td>
+                        <td><button class="btn btn-danger btn-sm" onclick="deleteCronTask('${task.id}')">删除</button></td>
+                    </tr>`;
+                });
+
+                html += '</tbody></table>';
+                cronList.innerHTML = html;
+            })
+            .catch(error => {
+                console.error('Error loading cron tasks:', error);
+                document.getElementById('cron-list').innerHTML = '<p class="text-center text-muted">加载失败</p>';
+            });
+        }
+
+        // 删除定时任务
+        function deleteCronTask(id) {
+            if (confirm('确定要删除此定时任务吗？')) {
+                fetch(`/api/cron/${id}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Authorization': 'Bearer ' + getApiKey(),
+                        'Content-Type': 'application/json'
+                    }
+                })
+                .then(response => response.json())
+                .then(data => {
+                    alert('任务已删除');
+                    loadCronTasks(); // 刷新列表
+                })
+                .catch(error => {
+                    console.error('Error deleting cron task:', error);
+                    alert('删除失败');
+                });
+            }
+        }
+
+        // 保存设置
+        function saveSettings() {
+            const webhookUrl = document.getElementById('webhook-url').value;
+            const apiKey = document.getElementById('api-key').value;
+
+            if (apiKey) {
+                localStorage.setItem('whatsapp_api_key', apiKey);
+            }
+            if (webhookUrl) {
+                localStorage.setItem('whatsapp_webhook_url', webhookUrl);
+            }
+
+            alert('配置已保存到本地');
+            refreshSystemStatus();
+            loadGroups();
+        }
+
+        // 获取 API 密钥
+        function getApiKey() {
+            return localStorage.getItem('whatsapp_api_key') || 'test-api-key-12345';
+        }
+
+        // 页面初始化时填充设置
+        function initSettings() {
+            const apiKey = localStorage.getItem('whatsapp_api_key');
+            const webhookUrl = localStorage.getItem('whatsapp_webhook_url');
+            if (apiKey) document.getElementById('api-key').value = apiKey;
+            if (webhookUrl) document.getElementById('webhook-url').value = webhookUrl;
+        }
+
+        // 添加日志条目
+        function addLogEntry(logData) {
+            const logContainer = document.getElementById('log-container');
+            const now = new Date();
+            const timeString = now.toLocaleTimeString();
+
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+            entry.innerHTML = `<span class="log-time">[${timeString}]</span> ${logData.message}`;
+
+            logContainer.appendChild(entry);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+    </script>
+</body>
+</html>
