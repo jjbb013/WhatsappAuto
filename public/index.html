@@ -256,6 +256,11 @@
                                     </div>
 
                                     <div class="mb-3">
+                                        <label for="media-url" class="form-label">图片/媒体 URL (可选)</label>
+                                        <input type="url" class="form-control" id="media-url" placeholder="例如: https://example.com/image.jpg">
+                                    </div>
+
+                                    <div class="mb-3">
                                         <label for="media-url" class="form-label">媒体文件 URL (可选)</label>
                                         <input type="url" class="form-control" id="media-url" placeholder="例如: https://example.com/image.jpg">
                                         <div class="form-text">支持图片、视频等媒体文件</div>
@@ -315,6 +320,11 @@
                                     <div class="mb-3">
                                         <label for="cron-message" class="form-label">消息内容</label>
                                         <textarea class="form-control" id="cron-message" rows="2" placeholder="定时发送的消息内容..." required></textarea>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label for="cron-media-url" class="form-label">图片 URL (可选)</label>
+                                        <input type="url" class="form-control" id="cron-media-url" placeholder="例如: https://example.com/image.jpg">
                                     </div>
 
                                     <button type="submit" class="btn btn-primary">
@@ -511,16 +521,17 @@
                 sendMessage(recipientNumber, messageContent, mediaUrl);
             });
 
-            // 定时任务表单提交
+            // 定시任务表单提交
             document.getElementById('cron-form').addEventListener('submit', function(e) {
                 e.preventDefault();
 
                 const cronExpression = document.getElementById('cron-expression').value;
                 const cronTarget = document.getElementById('cron-target').value;
                 const cronMessage = document.getElementById('cron-message').value;
+                const cronMediaUrl = document.getElementById('cron-media-url').value;
 
                 // 添加定时任务
-                addCronTask(cronExpression, cronTarget, cronMessage);
+                addCronTask(cronExpression, cronTarget, cronMessage, cronMediaUrl);
             });
 
             // 登出按钮
@@ -572,7 +583,7 @@
         }
 
         // 添加定时任务
-        function addCronTask(cronExpression, target, message) {
+        function addCronTask(cronExpression, target, message, mediaUrl) {
             fetch('/api/cron', {
                 method: 'POST',
                 headers: {
@@ -582,7 +593,8 @@
                 body: JSON.stringify({
                     cron: cronExpression,
                     target: target,
-                    message: message
+                    message: message,
+                    mediaUrl: mediaUrl
                 })
             })
             .then(response => response.json())
@@ -697,13 +709,18 @@
                 }
 
                 let html = '<table class="table table-striped cron-table">';
-                html += '<thead><tr><th>Cron 表达式</th><th>目标号码</th><th>消息内容</th><th>操作</th></tr></thead><tbody>';
+                html += '<thead><tr><th>Cron 表达式</th><th>目标号码</th><th>内容/图片</th><th>操作</th></tr></thead><tbody>';
 
                 data.forEach(task => {
+                    const mediaHtml = task.mediaUrl ? 
+                        `<a href="${task.mediaUrl}" target="_blank" class="btn btn-sm btn-outline-info">🖼️ 查看图片</a>` : 
+                        '<span class="text-muted">无</span>';
+                    
                     html += `<tr>
-                        <td>${task.cron}</td>
+                        <td><code>${task.cron}</code></td>
                         <td>${task.target}</td>
-                        <td>${task.message.substring(0, 30)}${task.message.length > 30 ? '...' : ''}</td>
+                        <td>${task.message}</td>
+                        <td>${mediaHtml}</td>
                         <td><button class="btn btn-danger btn-sm" onclick="deleteCronTask('${task.id}')">删除</button></td>
                     </tr>`;
                 });

@@ -13,6 +13,9 @@ const { v4: uuidv4 } = require('uuid');
 // 全局客户端实例
 let client = null;
 
+// 正在运行的定时任务内存存储
+const activeCronJobs = new Map();
+
 // 消息队列处理标志
 let isProcessing = false;
 
@@ -35,8 +38,10 @@ async function initializeClient() {
         const store = new RedisStore(redisClient);
 
         // 创建客户端实例，使用 RemoteAuth 策略
+        // 为 RemoteAuth 提供 clientId 以便持久化存储
         client = new Client({
             authStrategy: new RemoteAuth({
+                clientId: 'whatsapp-main',
                 store: new RedisStore(redisClient),
                 backupSyncIntervalMs: 60000
             }),
@@ -66,6 +71,12 @@ async function initializeClient() {
         await client.initialize();
 
         console.log('✅ WhatsApp 客户端初始化完成');
+
+        // 在客户端初始化完成后，恢复所有定时任务
+        console.log('⏰ 正在尝试恢复所有已保存的定时任务...');
+        await restoreCronJobs();
+        console.log('✅ 定时任务恢复完成');
+
         return client;
     } catch (error) {
         console.error('❌ 初始化 WhatsApp 客户端出错:', error);
@@ -80,7 +91,8 @@ function setupClientEvents() {
     // 连接成功事件
     client.on('authenticated', () => {
         console.log('✅ WhatsApp 认证成功');
-        systemState.isConnected = true;
+        // authenticated 仅表示登录成功，不代表 Store 已加载完成
+        // systemState.isConnected = true; 
     });
 
     // 连接断开事件
@@ -128,6 +140,7 @@ function setupClientEvents() {
     client.on('ready', () => {
         console.log('✅ WhatsApp 客户端已就绪');
         systemState.isConnected = true;
+        systemState.qrCode = null; // 就绪后清除二维码
 
         // 获取设备信息 (增加错误处理以防 API 失效)
         client.info.getBatteryLevel().then(battery => {
@@ -148,6 +161,11 @@ function setupClientEvents() {
                 timestamp: new Date()
             });
         });
+    });
+
+    // 认证状态同步事件
+    client.on('remote_session_saved', () => {
+        console.log('✅ Remote session saved to Redis');
     });
 
     // 消息接收事件
@@ -207,8 +225,11 @@ async function processMessageQueue() {
                     startedAt: new Date().toISOString()
                 });
 
-                // 随机延迟 2-5 秒
-                const delay = Math.floor(Math.random() * (config.MESSAGE_DELAY_MAX - config.MESSAGE_DELAY_MIN + 1)) + config.MESSAGE_DELAY_MIN;
+                // 优化延迟：如果是即时发送的任务（创建时间在1分钟内），减少延迟
+                const createdAt = new Date(jobData.createdAt);
+                const isInstant = (new Date() - createdAt) < 60000;
+                
+                const delay = isInstant ? 500 : Math.floor(Math.random() * (config.MESSAGE_DELAY_MAX - config.MESSAGE_DELAY_MIN + 1)) + config.MESSAGE_DELAY_MIN;
                 console.log(`⏳ 正在等待 ${delay}ms 后发送消息...`);
                 await new Promise(resolve => setTimeout(resolve, delay));
 
@@ -234,7 +255,7 @@ async function processMessageQueue() {
 
                     // 触发 webhook
                     if (config.WEBHOOK_URL) {
-                        console.log('📝 正在发送 job_complete Webhook (任务失败)');
+                        console.log(' 正在发送 job_complete Webhook (任务失败)');
                     }
 
                     return;
@@ -319,22 +340,33 @@ async function getSystemState() {
  */
 async function getGroups() {
     if (!client || !systemState.isConnected) {
-        throw new Error('WhatsApp client is not connected');
+        throw new Error('WhatsApp 客户端未就绪，请稍后再试');
     }
 
     try {
-        const chats = await client.getChats();
+        // 增加超时控制，防止 getChats 挂起
+        const chats = await Promise.race([
+            client.getChats(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('获取群组超时')), 15000))
+        ]);
+
+        if (!chats) return [];
+
         const groups = chats
-            .filter(chat => chat.isGroup)
+            .filter(chat => chat && chat.isGroup)
             .map(group => ({
                 id: group.id._serialized,
-                name: group.name || 'Unnamed Group',
-                participants: group.groupMetadata ? group.groupMetadata.participants.length : 0
+                name: group.name || '未命名群组',
+                participants: group.groupMetadata ? (group.groupMetadata.participants ? group.groupMetadata.participants.length : 0) : 0
             }));
         
         return groups;
     } catch (error) {
-        console.error('❌ Error getting groups:', error);
+        console.error('❌ 获取群组失败:', error.message);
+        // 如果是常见的内部错误，提供更友好的提示
+        if (error.message.includes('getChats')) {
+            throw new Error('WhatsApp 内部组件加载失败，请尝试刷新或重新启动客户端');
+        }
         throw error;
     }
 }
@@ -413,11 +445,98 @@ function notifySystemStatus(status) {
     });
 }
 
+/**
+ * 注册或更新一个定时任务
+ */
+function scheduleCronJob(cronId, cronString, target, message, mediaUrl) {
+    // 如果该 ID 已有任务在运行，先停止它
+    if (activeCronJobs.has(cronId)) {
+        activeCronJobs.get(cronId).stop();
+    }
+
+    const job = cron.schedule(cronString, async () => {
+        try {
+            const jobId = uuidv4();
+            const jobData = {
+                jobId,
+                number: target,
+                message,
+                mediaUrl,
+                createdAt: new Date().toISOString()
+            };
+
+            // 直接推送到队列头部以便优先处理
+            await redisClient.lpush('wa:queue:pending', JSON.stringify(jobData));
+            await redisClient.hset(`wa:job:${jobId}`, {
+                status: 'queued',
+                number: target,
+                message,
+                mediaUrl: mediaUrl || '',
+                createdAt: new Date().toISOString()
+            });
+
+            console.log(`⏰ [定时触发] 任务已加入队列: ${jobId} -> ${target}`);
+        } catch (error) {
+            console.error('❌ 定时任务触发执行失败:', error);
+        }
+    });
+
+    activeCronJobs.set(cronId, job);
+}
+
+/**
+ * 停止并移除一个定时任务
+ */
+function stopCronJob(cronId) {
+    if (activeCronJobs.has(cronId)) {
+        activeCronJobs.get(cronId).stop();
+        activeCronJobs.delete(cronId);
+        console.log(`🛑 已停止内存中的定时任务: ${cronId}`);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 恢复所有已存储的定时任务
+ */
+async function restoreCronJobs() {
+    try {
+        // 先获取所有 ID
+        const cronIds = await redisClient.smembers('wa:crons');
+        console.log(`⏰ 正在恢复 ${cronIds.length} 个定时任务...`);
+
+        // 清理旧的任务（如果存在）
+        for (const [id, job] of activeCronJobs.entries()) {
+            if (job && typeof job.stop === 'function') { // 检查job是否有效并有stop方法
+                job.stop();
+            }
+        }
+        activeCronJobs.clear();
+
+        for (const cronId of cronIds) {
+            const task = await redisClient.hgetall(`wa:cron:${cronId}`);
+            if (task && task.cron && task.target) {
+                scheduleCronJob(cronId, task.cron, task.target, task.message, task.mediaUrl);
+            } else {
+                // 如果数据不完整，从集合中移除该 ID
+                await redisClient.srem('wa:crons', cronId);
+                console.log(`⚠️ 定时任务 ${cronId} 数据不完整，已从集合中移除`);
+            }
+        }
+    } catch (error) {
+        console.error('❌ 恢复定时任务失败:', error);
+    }
+}
+
 module.exports = {
     initializeClient,
     getClient,
     getSystemState,
     getGroups,
+    scheduleCronJob,
+    stopCronJob,
+    restoreCronJobs,
     restartClient,
     logout,
     addSocket,

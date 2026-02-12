@@ -69,7 +69,11 @@ async function startApplication() {
         });
 
         // 异步初始化 WhatsApp 客户端
-        initializeClient().catch(error => {
+        initializeClient().then(async () => {
+            // 初始化成功后，加载并恢复定时任务
+            const { restoreCronJobs } = require('./src/services/whatsappClient');
+            await restoreCronJobs();
+        }).catch(error => {
             console.error('❌ 初始 WhatsApp 客户端失败，将在 10 秒后重试:', error.message);
             setTimeout(initializeClient, 10000);
         });

@@ -5,7 +5,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { getClient, getSystemState, getGroups, logout, restartClient } = require('../services/whatsappClient');
+const { getClient, getSystemState, getGroups, scheduleCronJob, stopCronJob, logout, restartClient } = require('../services/whatsappClient');
 const { redisClient, config } = require('../config');
 const { v4: uuidv4 } = require('uuid');
 const cron = require('node-cron');
@@ -58,23 +58,40 @@ router.post('/message', authenticateApiKey, async (req, res) => {
             createdAt: new Date().toISOString()
         };
 
-        // 将任务添加到 Redis 队列
-        await redisClient.lpush('wa:queue:pending', JSON.stringify(jobData));
+        // 处理逗号分割的号码
+        const numbers = number.split(',').map(n => n.trim()).filter(n => n);
+        const results = [];
 
-        // 存储任务详情
-        await redisClient.hset(`wa:job:${jobId}`, {
-            status: 'queued',
-            number,
-            message,
-            mediaUrl,
-            createdAt: new Date().toISOString()
-        });
+        for (const targetNumber of numbers) {
+            const currentJobId = uuidv4();
+            const currentJobData = {
+                jobId: currentJobId,
+                number: targetNumber,
+                message,
+                mediaUrl,
+                createdAt: new Date().toISOString()
+            };
 
-        console.log(`📦 Message queued with job ID: ${jobId}`);
+            // 将任务添加到 Redis 队列
+            await redisClient.lpush('wa:queue:pending', JSON.stringify(currentJobData));
+
+            // 存储任务详情
+            await redisClient.hset(`wa:job:${currentJobId}`, {
+                status: 'queued',
+                number: targetNumber,
+                message,
+                mediaUrl,
+                createdAt: new Date().toISOString()
+            });
+
+            results.push({ jobId: currentJobId, number: targetNumber });
+            console.log(`📦 Message queued for ${targetNumber} with job ID: ${currentJobId}`);
+        }
 
         // 返回响应
         res.json({
-            jobId,
+            message: `成功将 ${results.length} 条消息加入发送队列`,
+            jobs: results,
             status: 'queued'
         });
 
@@ -212,7 +229,7 @@ router.post('/restart', authenticateApiKey, async (req, res) => {
  */
 router.post('/cron', authenticateApiKey, async (req, res) => {
     try {
-        const { cron: cronString, target, message } = req.body;
+        const { cron: cronString, target, message, mediaUrl } = req.body;
 
         // 参数验证
         if (!cronString || !target || !message) {
@@ -229,40 +246,15 @@ router.post('/cron', authenticateApiKey, async (req, res) => {
             cron: cronString,
             target,
             message,
+            mediaUrl: mediaUrl || '',
             createdAt: new Date().toISOString()
         });
 
         // 添加到定时任务集合
         await redisClient.sadd('wa:crons', cronId);
 
-        // 启动定时任务
-        cron.schedule(cronString, async () => {
-            try {
-                // 构造消息任务
-                const jobId = uuidv4();
-                const jobData = {
-                    jobId,
-                    number: target,
-                    message,
-                    createdAt: new Date().toISOString()
-                };
-
-                // 添加到队列
-                await redisClient.lpush('wa:queue:pending', JSON.stringify(jobData));
-
-                // 存储任务详情
-                await redisClient.hset(`wa:job:${jobId}`, {
-                    status: 'queued',
-                    number: target,
-                    message,
-                    createdAt: new Date().toISOString()
-                });
-
-                console.log(`⏰ Scheduled message queued with job ID: ${jobId}`);
-            } catch (error) {
-                console.error('❌ Error executing scheduled task:', error);
-            }
-        });
+        // 启动定时任务并注册到管理器
+        scheduleCronJob(cronId, cronString, target, message, mediaUrl);
 
         console.log(`⏰ Cron job added with ID: ${cronId}`);
 
@@ -338,16 +330,19 @@ router.delete('/cron/:id', authenticateApiKey, async (req, res) => {
     try {
         const { id } = req.params;
 
-        // 从定时任务集合中移除
+        // 1. 停止内存中的定时任务
+        stopCronJob(id);
+
+        // 2. 从定时任务集合中移除
         await redisClient.srem('wa:crons', id);
 
-        // 删除任务配置
+        // 3. 删除任务配置
         await redisClient.del(`wa:cron:${id}`);
 
-        console.log(`🗑️ Cron job deleted with ID: ${id}`);
+        console.log(`🗑️ Cron job deleted and stopped with ID: ${id}`);
 
         res.json({
-            message: 'Cron job deleted successfully'
+            message: 'Cron job deleted and stopped successfully'
         });
 
     } catch (error) {
